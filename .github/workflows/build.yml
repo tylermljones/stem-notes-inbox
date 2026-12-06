@@ -1,0 +1,50 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    name: Windows (VST3 to download)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build
+        run: cmake --build build --config Release --target StemNotesInbox_VST3 NotesTests HostCheck --parallel
+      - name: Notes model tests
+        run: build/NotesTests_artefacts/Release/NotesTests.exe
+      - name: Load the plugin like a DAW does
+        shell: bash
+        run: build/HostCheck_artefacts/Release/HostCheck.exe "build/StemNotesInbox_artefacts/Release/VST3/Stem Notes Inbox.vst3"
+      - name: Upload the plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: Stem-Notes-Inbox-VST3-Windows
+          path: build/StemNotesInbox_artefacts/Release/VST3/
+
+  linux:
+    name: Linux (tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Libraries JUCE needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libfreetype-dev libfontconfig1-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libxext-dev libxi-dev libxrender-dev libgl1-mesa-dev xvfb
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --target StemNotesInbox_VST3 NotesTests HostCheck
+      - name: Notes model tests
+        run: build/NotesTests_artefacts/Release/NotesTests
+      - name: Load the plugin like a DAW does
+        run: xvfb-run -a build/HostCheck_artefacts/Release/HostCheck "build/StemNotesInbox_artefacts/Release/VST3/Stem Notes Inbox.vst3" window.png
+      - name: Upload a picture of the window
+        uses: actions/upload-artifact@v4
+        with:
+          name: window-snapshot
+          path: window.png

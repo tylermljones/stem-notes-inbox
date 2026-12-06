@@ -1,0 +1,55 @@
+{
+  "format": "stem-notes",
+  "version": 1,
+  "exportedAt": 1765000000000,
+  "session": {
+    "id": "session-1",
+    "name": "Night Drive — v3",
+    "duration": 183.4,
+    "stems": [
+      {
+        "id": "s-bass",
+        "name": "bass",
+        "fileName": "bass.wav",
+        "kind": "other",
+        "duration": 183.4
+      },
+      {
+        "id": "s-vox",
+        "name": "vox",
+        "fileName": "vox.wav",
+        "kind": "other",
+        "duration": 183.4
+      }
+    ]
+  },
+  "notes": [
+    {
+      "id": "n1",
+      "start": 12.3,
+      "end": null,
+      "text": "Intro’s great — keep it ✨",
+      "resolved": true,
+      "createdAt": 1,
+      "stemId": null
+    },
+    {
+      "id": "n2",
+      "start": 65,
+      "end": 72.4,
+      "text": "Bass too loud\nespecially the low E",
+      "resolved": false,
+      "createdAt": 2,
+      "stemId": "s-bass"
+    },
+    {
+      "id": "n3",
+      "start": 120,
+      "end": null,
+      "text": "S’s are harsh",
+      "resolved": false,
+      "createdAt": 3,
+      "stemId": "s-vox"
+    }
+  ]
+}

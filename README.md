@@ -1,0 +1,58 @@
+# Stem Notes Inbox
+
+A VST3 plugin that brings [Stem Notes](https://notes.jnsy.studio) into your DAW. Load the notes someone left on your mix, and as you play, the plugin shows the note you're at in big text, what's coming next, and a list you can tick off. Then send your ticks back.
+
+Audio passes straight through untouched. Nothing goes over the internet: notes arrive as a link you paste or a `.stemnotes` file.
+
+## Install (Windows)
+
+1. Open the latest [Build run](../../actions/workflows/build.yml), scroll to **Artifacts** and download **Stem-Notes-Inbox-VST3-Windows**.
+2. Unzip it. Inside is a folder called `Stem Notes Inbox.vst3`.
+3. Copy that whole folder to `C:\Program Files\Common Files\VST3` (Windows asks for permission).
+4. Rescan plugins in your DAW. It's an effect called **Stem Notes Inbox**, by jnsy studio.
+
+## Use it
+
+1. Put it on your master bus (any track works; it doesn't change the sound).
+2. In Stem Notes, open **Share & export** and **Copy link**, then press **Paste link** in the plugin. Or **Open file...**, or drag a `.stemnotes` file onto the plugin.
+3. If the song doesn't start at the very beginning of your project, move the DAW playhead to where it starts and press **Song starts here**.
+4. Press play. The note you're at shows in big text, with the next one counting down. Click a note in the list to tick it done.
+5. To reply, **Copy reply link** or **Save reply...** and send it back. Opening it in Stem Notes ticks the same notes there.
+
+Loading newer notes for the same session merges them in: new notes are added, text is updated, and a note you've ticked stays ticked. Notes for a different session replace what's loaded. Everything is saved inside your DAW project.
+
+## What it can't do
+
+- **Move your DAW's playhead.** Plugins can read where the playhead is but there's no standard way for them to move it. To jump to notes, use the MIDI marker file from Stem Notes (Share & export, Markers for your DAW) as well.
+- **Sync on its own.** Without a server, replies travel as a link or a file, by hand.
+- **Follow tempo changes for the song start.** The start is a fixed time in seconds, which is what the notes use too, so tempo changes don't matter for the notes themselves.
+
+## Build it yourself
+
+Needs CMake 3.22+ and a C++20 compiler (Visual Studio 2022 on Windows). JUCE is downloaded at configure time.
+
+```bash
+cmake -S . -B build
+cmake --build build --config Release --target StemNotesInbox_VST3 NotesTests HostCheck
+```
+
+- `NotesTests` checks the notes model against a link and a file made by the Stem Notes web app (`tests/fixtures`).
+- `HostCheck "<path>/Stem Notes Inbox.vst3" [window.png]` loads the plugin the way a DAW does: audio passes through untouched, it reads the playhead, its state survives save and restore, its window opens. With a PNG path it also draws the window.
+
+GitHub Actions runs all of this on Windows and Linux for every push, and keeps the Windows `.vst3` to download.
+
+## How it fits together
+
+```
+src/NotesModel.*       The notes: read and write .stemnotes and share links, merge, which note is now / next
+src/PluginProcessor.*  The plugin: passes audio through, reads the playhead, saves notes in the DAW project
+src/PluginEditor.*     The window: header, song start, strip, now card, notes list
+tests/NotesTests.cpp   Unit tests for the model
+tests/HostCheck.cpp    A tiny stand-in host
+```
+
+The file and link format is defined by `src/lib/exchange.ts` in notes.jnsy.studio (format `stem-notes`, version 1). Links are the JSON, raw-deflate compressed, base64url, after `#notes=`.
+
+## Licence
+
+AGPL-3.0-or-later. Built with [JUCE](https://juce.com), used under its AGPLv3 option. If the plugin is shared with other people, its source has to be available to them too (or JUCE needs a commercial licence).
