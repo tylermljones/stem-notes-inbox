@@ -4,8 +4,14 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: "Publish a release with this version, e.g. v0.2.0 (leave empty to just build)"
+        required: false
+        default: ""
 
-# Pushing a tag like v0.2.0 also publishes a GitHub Release with the Windows plugin attached.
+# A manual run with a release version (or a pushed tag like v0.2.0) publishes a GitHub Release
+# with the Windows plugin attached.
 permissions:
   contents: write
 
@@ -29,14 +35,15 @@ jobs:
         with:
           name: Stem-Notes-Inbox-VST3-Windows
           path: build/StemNotesInbox_artefacts/Release/VST3/
-      - name: Publish a release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish a release
+        if: startsWith(github.ref, 'refs/tags/v') || startsWith(inputs.release, 'v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release }}
         run: |
           Compress-Archive -Path "build/StemNotesInbox_artefacts/Release/VST3/Stem Notes Inbox.vst3" -DestinationPath Stem-Notes-Inbox-Windows.zip
-          gh release create "${{ github.ref_name }}" Stem-Notes-Inbox-Windows.zip --title "Stem Notes Inbox ${{ github.ref_name }}" --notes "Windows VST3. Unzip, copy the Stem Notes Inbox.vst3 folder into C:\Program Files\Common Files\VST3, and rescan plugins in your DAW."
+          gh release create "$env:VERSION" Stem-Notes-Inbox-Windows.zip --target "$env:GITHUB_SHA" --title "Stem Notes Inbox $env:VERSION" --notes "Windows VST3. Unzip, copy the Stem Notes Inbox.vst3 folder into C:\Program Files\Common Files\VST3, and rescan plugins in your DAW."
 
   linux:
     name: Linux (tests)

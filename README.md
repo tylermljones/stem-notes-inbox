@@ -42,7 +42,7 @@ cmake --build build --config Release --target StemNotesInbox_VST3 NotesTests Hos
 - `NotesTests` checks the notes model against a link and a file made by the Stem Notes web app (`tests/fixtures`), and the live link lock against test values the web app wrote (`live-vectors.json`). `NotesTests --live <link> <out.json>` follows a real live link, ticks a note and adds one.
 - `HostCheck "<path>/Stem Notes Inbox.vst3" [window.png]` loads the plugin the way a DAW does: audio passes through untouched, it reads the playhead, its state survives save and restore, its window opens. With a PNG path it also draws the window.
 
-GitHub Actions runs all of this on Windows and Linux for every push. Pushing a version tag (like `v0.2.0`) also publishes a release with the Windows plugin attached.
+GitHub Actions runs all of this on Windows and Linux for every push. Running the Build workflow by hand with a version (like `v0.2.0`) also publishes a release with the Windows plugin attached.
 
 ## How it fits together
 
