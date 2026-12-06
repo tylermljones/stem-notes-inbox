@@ -29,7 +29,7 @@ Loading newer notes for the same session merges them in: new notes are added, te
 
 ## Build it yourself
 
-Needs CMake 3.22+ and a C++20 compiler (Visual Studio 2022 on Windows). JUCE is downloaded at configure time.
+Needs CMake 3.22+ and a C++20 compiler (Visual Studio 2022 or newer on Windows). JUCE is downloaded at configure time.
 
 ```bash
 cmake -S . -B build
