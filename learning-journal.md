@@ -23,3 +23,18 @@
 - *CI (continuous integration):* GitHub builds and tests the code on fresh Windows and Linux machines after every change, and keeps the finished plugin to download. It's how you get a Windows plugin without installing Visual Studio.
 
 **Screenshot moment.** Load notes in your DAW, press play, and take one (Win + Shift + S) when a note lights up as NOW.
+
+## 2026-12-06 · Live links in the plugin
+
+**What we built.** The plugin can now follow a live link. Paste one and the notes stay in step with the website: tick a note in your DAW and it's ticked on the site a few seconds later, and new notes from the site appear in the plugin by themselves. A line at the bottom says when it last synced, and "Leave live" stops following. The link is saved in your DAW project, so it reconnects when you reopen the song.
+
+**How the plugin and website agree.** They're written in different languages (C++ and TypeScript), so they each have their own copy of the lock. To prove the copies match, the website wrote down a fixed example: this key, this message, and exactly what the locked result looks like. The plugin's test locks the same message with the same key and checks it gets the identical result, character for character. It matched first time. Then a second test ran the real website server and had the plugin join a link, tick a note and add one, and the website's code unlocked what the plugin sent.
+
+**Why the syncing happens in the background.** A plugin runs inside the DAW's audio engine, which has to deliver sound every few milliseconds without fail. Waiting on the internet there would cause clicks and dropouts. So the syncing runs on its own separate thread (a worker that runs alongside the main program), and hands results over to the window when they're ready.
+
+**New concepts.**
+
+- *Test vectors:* a worked example with a known right answer, used to prove two separate programs do the same maths.
+- *Background thread:* a second line of work running alongside the main one, so slow jobs (like waiting for a server) don't hold anything up.
+- *Release:* a numbered, downloadable version of the plugin on GitHub. The website's download button always points at the newest one.
+

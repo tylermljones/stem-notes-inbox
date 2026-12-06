@@ -84,6 +84,8 @@ juce::Result parse (const String& json, NotesFile& out)
             note.resolved = n["resolved"].isBool() && (bool) n["resolved"];
             note.createdAt = (juce::int64) num (n["createdAt"], 0);
             note.stemId = str (n["stemId"]);
+            if (n["updatedAt"].isDouble() || n["updatedAt"].isInt() || n["updatedAt"].isInt64())
+                note.updatedAt = (juce::int64) num (n["updatedAt"], 0);
             f.notes.push_back (note);
         }
 
@@ -119,6 +121,8 @@ String toJson (const NotesFile& f)
         d->setProperty ("resolved", n.resolved);
         d->setProperty ("createdAt", n.createdAt);
         d->setProperty ("stemId", n.stemId.isEmpty() ? var() : var (n.stemId));
+        if (n.updatedAt)
+            d->setProperty ("updatedAt", *n.updatedAt);
         notes.append (o);
     }
 
@@ -140,7 +144,7 @@ String toJson (const NotesFile& f)
 
 // ---- Share links ----
 
-static bool fromBase64Url (const String& text, juce::MemoryBlock& out)
+bool fromBase64Url (const String& text, juce::MemoryBlock& out)
 {
     auto b64 = text.replaceCharacter ('-', '+').replaceCharacter ('_', '/');
     while (b64.length() % 4 != 0)
@@ -149,7 +153,7 @@ static bool fromBase64Url (const String& text, juce::MemoryBlock& out)
     return juce::Base64::convertFromBase64 (decoded, b64);
 }
 
-static String toBase64Url (const void* data, size_t size)
+String toBase64Url (const void* data, size_t size)
 {
     return juce::Base64::toBase64 (data, size).replaceCharacter ('+', '-').replaceCharacter ('/', '_').trimCharactersAtEnd ("=");
 }
@@ -224,6 +228,62 @@ MergeResult merge (NotesFile& into, const NotesFile& incoming)
     into.duration = std::max (into.duration, incoming.duration);
     sortNotes (into.notes);
     return r;
+}
+
+// ---- Live link merging ----
+
+bool Note::sameAs (const Note& o) const
+{
+    return juce::exactlyEqual (start, o.start) && end.has_value() == o.end.has_value() && (! end || juce::exactlyEqual (*end, *o.end)) && text == o.text && resolved == o.resolved && stemId == o.stemId;
+}
+
+static const Note* findNote (const std::vector<Note>& notes, const String& id)
+{
+    for (auto& n : notes)
+        if (n.id == id)
+            return &n;
+    return nullptr;
+}
+
+std::vector<Note> merge3 (const std::vector<Note>& base, const std::vector<Note>& local, const std::vector<Note>& remote)
+{
+    juce::StringArray ids;
+    for (auto* list : { &local, &remote, &base })
+        for (auto& n : *list)
+            ids.addIfNotAlreadyThere (n.id);
+
+    std::vector<Note> out;
+    for (auto& id : ids)
+    {
+        const auto* b = findNote (base, id);
+        const auto* l = findNote (local, id);
+        const auto* r = findNote (remote, id);
+        const bool lChanged = b == nullptr ? l != nullptr : (l == nullptr || ! l->sameAs (*b));
+        const bool rChanged = b == nullptr ? r != nullptr : (r == nullptr || ! r->sameAs (*b));
+        const Note* pick = nullptr;
+        if (! lChanged)       pick = r;
+        else if (! rChanged)  pick = l;
+        else if (l == nullptr) pick = r;   // deleted here, edited there: keep the edit
+        else if (r == nullptr) pick = l;   // edited here, deleted there: keep the edit
+        else pick = l->updatedAt.value_or (0) > r->updatedAt.value_or (0) ? l : r;
+        if (pick != nullptr)
+            out.push_back (*pick);
+    }
+    sortNotes (out);
+    return out;
+}
+
+bool sameNotes (const std::vector<Note>& a, const std::vector<Note>& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (auto& n : a)
+    {
+        const auto* m = findNote (b, n.id);
+        if (m == nullptr || ! m->sameAs (n))
+            return false;
+    }
+    return true;
 }
 
 // ---- Time ----

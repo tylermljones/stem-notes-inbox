@@ -8,6 +8,12 @@ InboxProcessor::InboxProcessor()
 {
 }
 
+InboxProcessor::~InboxProcessor()
+{
+    cancelPendingUpdate();
+    liveClient.reset();
+}
+
 bool InboxProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
 {
     const auto out = layouts.getMainOutputChannelSet();
@@ -63,6 +69,8 @@ juce::String InboxProcessor::load (const stemnotes::NotesFile& incoming)
 
 void InboxProcessor::notesChanged()
 {
+    if (liveClient != nullptr)
+        liveClient->setLocal (notes);
     sendChangeMessage();
     // Lets the host know the project has unsaved changes.
     updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
@@ -75,6 +83,15 @@ void InboxProcessor::getStateInformation (juce::MemoryBlock& dest)
     o->setProperty ("notes", notes.isEmpty() ? juce::String() : stemnotes::toJson (notes));
     o->setProperty ("startOffset", startOffset);
     o->setProperty ("hideDone", hideDone);
+    if (liveKey.isNotEmpty())
+    {
+        auto* live = new juce::DynamicObject();
+        live->setProperty ("origin", liveOrigin);
+        live->setProperty ("key", liveKey);
+        live->setProperty ("version", liveVersion);
+        live->setProperty ("base", liveBase ? stemnotes::toJson (*liveBase) : juce::String());
+        o->setProperty ("live", juce::var (live));
+    }
     const auto text = juce::JSON::toString (juce::var (o), true);
     dest.replaceAll (text.toRawUTF8(), text.getNumBytesAsUTF8());
 }
@@ -92,8 +109,122 @@ void InboxProcessor::setStateInformation (const void* data, int size)
         notes = {};
     startOffset = (double) state.getProperty ("startOffset", 0.0);
     hideDone = (bool) state.getProperty ("hideDone", false);
+
+    const auto live = state["live"];
+    const auto key = live["key"].toString();
+    if (key.isNotEmpty() && key != liveKey)
+    {
+        liveOrigin = live["origin"].toString();
+        liveKey = key;
+        liveVersion = (int) live.getProperty ("version", 0);
+        stemnotes::NotesFile base;
+        liveBase.reset();
+        if (stemnotes::parse (live["base"].toString(), base).wasOk())
+            liveBase = base;
+        // Start syncing from the message thread, whichever thread the host restored on.
+        juce::MessageManager::callAsync ([safe = juce::WeakReference<InboxProcessor> (this)] {
+            if (auto* p = safe.get(); p != nullptr && p->liveClient == nullptr && p->liveKey.isNotEmpty())
+                p->startLiveClient();
+        });
+    }
     // Restoring can happen off the message thread in some hosts; this is delivered on it.
     sendChangeMessage();
+}
+
+// ---- Live link ----
+
+juce::String InboxProcessor::joinLive (const juce::String& text)
+{
+    juce::String origin, key;
+    stemnotes::live::Keys keys;
+    if (! stemnotes::live::parseLink (text, origin, key) || ! stemnotes::live::deriveKeys (key, keys))
+        return {};
+    if (key == liveKey && liveClient != nullptr)
+        return "Already following this live link.";
+    liveClient.reset();
+    liveOrigin = origin;
+    liveKey = key;
+    liveVersion = 0;
+    liveBase.reset();
+    startLiveClient();
+    return "Following the live link. Changes sync both ways.";
+}
+
+void InboxProcessor::leaveLive()
+{
+    liveClient.reset();
+    liveKey = {};
+    liveOrigin = {};
+    liveVersion = 0;
+    liveBase.reset();
+    liveMessage = {};
+    sendChangeMessage();
+    updateHostDisplay (ChangeDetails().withNonParameterStateChanged (true));
+}
+
+void InboxProcessor::setLivePollMs (int ms)
+{
+    livePollMs = ms;
+    if (liveClient != nullptr)
+        liveClient->pollMs = ms;
+}
+
+void InboxProcessor::startLiveClient()
+{
+    stemnotes::live::Keys keys;
+    if (! stemnotes::live::deriveKeys (liveKey, keys))
+        return;
+    liveStatus = stemnotes::live::Status::connecting;
+    liveMessage = "Connecting...";
+    liveClient = std::make_unique<stemnotes::live::Client> (liveOrigin, keys, liveVersion, liveBase, [this] (stemnotes::live::Update u) {
+        // Called on the sync thread: queue it for the message thread.
+        {
+            const juce::ScopedLock sl (updatesLock);
+            updates.push_back (std::move (u));
+        }
+        triggerAsyncUpdate();
+    });
+    liveClient->pollMs = livePollMs;
+    liveClient->setLocal (notes);
+    sendChangeMessage();
+}
+
+void InboxProcessor::handleAsyncUpdate()
+{
+    std::vector<stemnotes::live::Update> pending;
+    {
+        const juce::ScopedLock sl (updatesLock);
+        pending.swap (updates);
+    }
+    for (auto& u : pending)
+    {
+        if (liveClient == nullptr)
+            return;
+        liveStatus = u.status;
+        liveMessage = u.status == stemnotes::live::Status::synced ? "Live: synced " + juce::Time::getCurrentTime().toString (false, true, true, true) : u.message;
+        if (u.status == stemnotes::live::Status::ended)
+        {
+            leaveLive();
+            liveMessage = u.message;
+            liveStatus = stemnotes::live::Status::ended;
+            sendChangeMessage();
+            return;
+        }
+        if (u.status != stemnotes::live::Status::synced)
+            continue;
+        liveVersion = u.version;
+        liveBase = u.base;
+        if (u.merged)
+        {
+            // Keep any edit made here while that round was in flight.
+            auto merged = *u.merged;
+            merged.notes = stemnotes::merge3 (u.usedLocal->notes, notes.notes, u.merged->notes);
+            notes = std::move (merged);
+            notesChanged();
+        }
+        else
+            sendChangeMessage();
+    }
 }
 
 juce::AudioProcessorEditor* InboxProcessor::createEditor()

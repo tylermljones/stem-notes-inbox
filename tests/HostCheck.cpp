@@ -41,6 +41,13 @@ juce::MemoryBlock stateWithNotes (double startOffset)
     o->setProperty ("notes", notes);
     o->setProperty ("startOffset", startOffset);
     o->setProperty ("hideDone", false);
+    // A live link to a closed local port: it fails fast and quietly, which is what we want here.
+    auto* live = new juce::DynamicObject();
+    live->setProperty ("origin", "http://127.0.0.1:9");
+    live->setProperty ("key", "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8");
+    live->setProperty ("version", 4);
+    live->setProperty ("base", notes);
+    o->setProperty ("live", juce::var (live));
     const auto text = juce::JSON::toString (juce::var (o), true);
     return { text.toRawUTF8(), text.getNumBytesAsUTF8() };
 }
@@ -105,6 +112,9 @@ void checkHosted (const juce::String& path)
     check (juce::approximatelyEqual ((double) parsed["startOffset"], 1.5), "the song start offset is saved with the project");
     stemnotes::NotesFile notes;
     check (stemnotes::parse (parsed["notes"].toString(), notes).wasOk() && notes.notes.size() == 3, "the notes are saved with the project");
+    check (parsed["live"]["key"].toString() == "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" && (int) parsed["live"]["version"] == 4
+               && parsed["live"]["base"].toString().contains ("stem-notes"),
+           "the live link is saved with the project");
 
     auto* editor = plugin->createEditorAndMakeActive();
     check (editor != nullptr && editor->getWidth() >= 520 && editor->getHeight() >= 380, "its window opens at a usable size");

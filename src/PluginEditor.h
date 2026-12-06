@@ -90,10 +90,11 @@ private:
     inbox::LookAndFeel lnf;
     juce::TooltipWindow tooltips { this, 400 };
 
-    juce::Label title, counts, offsetLabel, status;
+    juce::Label title, counts, offsetLabel, status, liveLabel;
     juce::TextButton pasteButton { "Paste link" }, openButton { "Open file..." },
                      saveButton { "Save reply..." }, copyButton { "Copy reply link" },
-                     setStartButton { "Song starts here" }, resetStartButton { "Reset" };
+                     setStartButton { "Song starts here" }, resetStartButton { "Reset" },
+                     leaveButton { "Leave live" };
     juce::ToggleButton hideDoneToggle { "Hide done" };
     inbox::NoteStrip strip;
     inbox::NowCard card;

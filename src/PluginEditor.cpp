@@ -166,8 +166,16 @@ InboxEditor::InboxEditor (InboxProcessor& p)
     offsetLabel.setColour (juce::Label::textColourId, colours::muted);
     status.setFont (mono (12.0f));
     status.setColour (juce::Label::textColourId, colours::accent);
+    liveLabel.setFont (mono (12.0f));
+    liveLabel.setJustificationType (juce::Justification::centredRight);
+    liveLabel.setColour (juce::Label::textColourId, colours::muted);
 
-    pasteButton.setTooltip ("Paste a link copied from notes.jnsy.studio (Share & export, Copy link)");
+    pasteButton.setTooltip ("Paste a link copied from notes.jnsy.studio (Share & export): a notes link, or a live link to stay in step");
+    leaveButton.setTooltip ("Stop following the live link here. It keeps working for everyone else, and your notes stay.");
+    leaveButton.onClick = [this] {
+        processor.leaveLive();
+        setStatus ("Left the live link. Your notes are still here.");
+    };
     openButton.setTooltip ("Open a .stemnotes file. You can also drag one onto this window.");
     saveButton.setTooltip ("Save a .stemnotes file with your ticks, to send back");
     copyButton.setTooltip ("Copy a link with your ticks, to send back");
@@ -199,7 +207,8 @@ InboxEditor::InboxEditor (InboxProcessor& p)
     list.setOutlineThickness (0);
 
     for (auto* c : std::initializer_list<juce::Component*> { &title, &counts, &offsetLabel, &status, &pasteButton, &openButton, &saveButton,
-                                                             &copyButton, &setStartButton, &resetStartButton, &hideDoneToggle, &strip, &card, &list })
+                                                             &copyButton, &setStartButton, &resetStartButton, &hideDoneToggle, &strip, &card, &list,
+                                                             &liveLabel, &leaveButton })
         addAndMakeVisible (c);
 
     processor.addChangeListener (this);
@@ -251,7 +260,10 @@ void InboxEditor::resized()
     strip.setBounds (r.removeFromTop (30));
     r.removeFromTop (10);
     card.setBounds (r.removeFromTop (110));
-    status.setBounds (r.removeFromBottom (20));
+    auto bottom = r.removeFromBottom (24);
+    leaveButton.setBounds (bottom.removeFromRight (leaveButton.isVisible() ? 100 : 0).withTrimmedTop (2));
+    liveLabel.setBounds (bottom.removeFromRight (bottom.getWidth() / 2));
+    status.setBounds (bottom);
     r.removeFromTop (8);
     list.setBounds (r);
 }
@@ -268,6 +280,14 @@ void InboxEditor::refresh()
     hideDoneToggle.setToggleState (processor.hideDone, juce::dontSendNotification);
     saveButton.setEnabled (! f.isEmpty());
     copyButton.setEnabled (! f.isEmpty());
+    const auto live = processor.isLive();
+    if (leaveButton.isVisible() != live)
+    {
+        leaveButton.setVisible (live);
+        resized();
+    }
+    liveLabel.setText (processor.liveMessage, juce::dontSendNotification);
+    liveLabel.setColour (juce::Label::textColourId, processor.liveStatus == stemnotes::live::Status::synced ? colours::accent : colours::muted);
 
     rows.clear();
     for (int i = 0; i < (int) f.notes.size(); ++i)
@@ -388,6 +408,7 @@ void InboxEditor::toggleDone (int index)
 {
     auto& n = processor.notes.notes[(size_t) index];
     n.resolved = ! n.resolved;
+    n.updatedAt = juce::Time::currentTimeMillis();
     processor.notesChanged();
 }
 
@@ -400,8 +421,14 @@ void InboxEditor::setStatus (const juce::String& message)
 
 void InboxEditor::pasteLink()
 {
+    const auto text = juce::SystemClipboard::getTextFromClipboard();
+    if (const auto live = processor.joinLive (text); live.isNotEmpty())
+    {
+        setStatus (live);
+        return;
+    }
     stemnotes::NotesFile incoming;
-    const auto result = stemnotes::decodeLink (juce::SystemClipboard::getTextFromClipboard(), incoming);
+    const auto result = stemnotes::decodeLink (text, incoming);
     setStatus (result.wasOk() ? processor.load (incoming) : result.getErrorMessage());
 }
 

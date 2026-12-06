@@ -20,6 +20,9 @@ struct Note
     bool resolved = false;
     juce::int64 createdAt = 0;
     juce::String stemId;           // empty means the whole mix
+    std::optional<juce::int64> updatedAt; // last edit, ms; breaks ties in live links
+
+    bool sameAs (const Note& o) const;     // same content (ignores the timestamps)
 };
 
 struct FileStem
@@ -55,6 +58,10 @@ juce::String toJson (const NotesFile& file);
 /** Read a share link: a whole URL, just its "#notes=..." part, or just what follows "notes=". */
 juce::Result decodeLink (const juce::String& link, NotesFile& out);
 
+/** base64url without padding, as the web app writes it. */
+bool fromBase64Url (const juce::String& text, juce::MemoryBlock& out);
+juce::String toBase64Url (const void* data, size_t size);
+
 /** A share link the web app can open. */
 juce::String encodeLink (const NotesFile& file, const juce::String& base = webAppUrl);
 
@@ -66,6 +73,17 @@ struct MergeResult { int added = 0; int updated = 0; };
  * unticks your work. Nothing is deleted.
  */
 MergeResult merge (NotesFile& into, const NotesFile& incoming);
+
+/**
+ * Three-way merge for live links, the same rules as mergeNotes3 in the web app's live.ts. `base` is
+ * the copy both sides last agreed on. A note changed on one side takes that change; changed on both,
+ * the later updatedAt wins (the remote one on a tie); deleted on one side and untouched on the other,
+ * it's deleted; deleted on one side but edited on the other, the edit wins.
+ */
+std::vector<Note> merge3 (const std::vector<Note>& base, const std::vector<Note>& local, const std::vector<Note>& remote);
+
+/** Same notes with the same content, in any order. */
+bool sameNotes (const std::vector<Note>& a, const std::vector<Note>& b);
 
 /** m:ss.t, or h:mm:ss.t past an hour. Same as the web app. */
 juce::String formatStamp (double seconds);

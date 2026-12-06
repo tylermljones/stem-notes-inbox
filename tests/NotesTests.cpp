@@ -1,8 +1,14 @@
 // Unit tests for the notes model. Fixtures in tests/fixtures were made by the web app's own code
 // (src/lib/exchange.ts in notes.jnsy.studio), so these check the plugin reads exactly what it writes.
 // Run: NotesTests [path]   (with a path, also writes a plugin-made link there, for checking in the web app)
+//      NotesTests --live <live link> <out.json>   follows a live link: ticks the first note, adds one,
+//      and writes what it ends up with (used to check the plugin against the real web app)
 
 #include "../src/NotesModel.h"
+#include "../src/LiveLink.h"
+#include <condition_variable>
+#include <iostream>
+#include <mutex>
 
 using namespace stemnotes;
 using juce::String;
@@ -144,8 +150,182 @@ struct NotesModelTests : juce::UnitTest
 
 static NotesModelTests notesModelTests;
 
+static Note mk (const char* id, double start, const char* text, bool resolved = false, std::optional<juce::int64> updatedAt = {})
+{
+    Note n;
+    n.id = id;
+    n.start = start;
+    n.text = text;
+    n.resolved = resolved;
+    n.updatedAt = updatedAt;
+    return n;
+}
+
+struct LiveTests : juce::UnitTest
+{
+    LiveTests() : juce::UnitTest ("Live links") {}
+
+    void runTest() override
+    {
+        beginTest ("matches the web app's test vectors byte for byte");
+        {
+            const auto v = juce::JSON::parse (fixture ("live-vectors.json").loadFileAsString());
+            live::Keys k;
+            expect (live::deriveKeys (v["key"].toString(), k));
+            expectEquals (k.room, v["room"].toString());
+            expectEquals (k.writeToken, v["writeToken"].toString());
+            expectEquals (String::toHexString (k.encKey.data(), 32, 0), v["encKeyHex"].toString());
+            juce::MemoryBlock nonce;
+            nonce.loadFromHexString (v["nonceHex"].toString());
+            const auto plain = v["plaintext"].toString();
+            expectEquals (live::encrypt (plain, k, static_cast<const juce::uint8*> (nonce.getData())), v["blob"].toString());
+            String back;
+            expect (live::decrypt (v["blob"].toString(), k, back));
+            expectEquals (back, plain);
+            NotesFile f;
+            expect (parse (back, f).wasOk());
+            expect (f.notes[0].updatedAt.has_value() && *f.notes[0].updatedAt == 2, "updatedAt read");
+            expect (toJson (f).contains ("\"updatedAt\""), "updatedAt written");
+        }
+
+        beginTest ("HMAC-SHA256 matches RFC 4231 test case 2");
+        {
+            const auto mac = live::hmacSha256 (juce::MemoryBlock ("Jefe", 4), juce::MemoryBlock ("what do ya want for nothing?", 28));
+            expectEquals (String::toHexString (mac.getData(), (int) mac.getSize(), 0),
+                          String ("5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"));
+        }
+
+        beginTest ("wrong key, wrong room or tampering won't unlock");
+        {
+            live::Keys k, other;
+            live::deriveKeys ("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", k);
+            live::deriveKeys ("AQECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", other);
+            const auto blob = live::encrypt ("hello", k);
+            expect (blob != live::encrypt ("hello", k), "fresh nonce each time");
+            String out;
+            expect (live::decrypt (blob, k, out) && out == "hello");
+            expect (! live::decrypt (blob, other, out));
+            auto movedRoom = k;
+            movedRoom.room = other.room;
+            expect (! live::decrypt (blob, movedRoom, out));
+            auto tampered = blob;
+            tampered = tampered.substring (0, 40) + (tampered[40] == 'A' ? "B" : "A") + tampered.substring (41);
+            expect (! live::decrypt (tampered, k, out));
+            expect (! live::deriveKeys ("short", k));
+        }
+
+        beginTest ("finds live links and where they're from");
+        {
+            const String key ("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8");
+            String origin, found;
+            expect (live::parseLink ("https://notes.jnsy.studio/#live=" + key, origin, found));
+            expectEquals (origin, String ("https://notes.jnsy.studio"));
+            expectEquals (found, key);
+            expect (live::parseLink ("  see http://localhost:4173/#live=" + key + " thanks", origin, found));
+            expectEquals (origin, String ("http://localhost:4173"));
+            expect (live::parseLink ("#live=" + key, origin, found));
+            expectEquals (origin, String ("https://notes.jnsy.studio"));
+            expect (! live::parseLink ("https://notes.jnsy.studio/#notes=abc", origin, found));
+            expect (! live::parseLink ("#live=" + key.dropLastCharacters (3), origin, found));
+        }
+
+        beginTest ("three-way merge follows the web app's rules");
+        {
+            const std::vector<Note> base { mk ("a", 1, "a"), mk ("b", 2, "b"), mk ("c", 3, "c"), mk ("d", 4, "d") };
+            const std::vector<Note> local { mk ("a", 1, "a edited", false, 5), mk ("c", 3, "c"), mk ("d", 4, "d mine", false, 9), mk ("l", 6, "new here") };
+            const std::vector<Note> remote { mk ("a", 1, "a"), mk ("b", 2, "b", true), mk ("d", 4, "d theirs", false, 7), mk ("r", 5, "new there") };
+            const auto out = merge3 (base, local, remote);
+            juce::StringArray ids;
+            for (auto& n : out)
+                ids.add (n.id);
+            expectEquals (ids.joinIntoString (","), String ("a,b,d,r,l"));
+            expectEquals (out[0].text, String ("a edited"));   // changed here only
+            expect (out[1].resolved);                           // deleted here, ticked there: the edit wins
+            expectEquals (out[2].text, String ("d mine"));     // both edited: later wins
+            const auto tie = merge3 ({ mk ("x", 1, "x") }, { mk ("x", 1, "here") }, { mk ("x", 1, "there") });
+            expectEquals (tie[0].text, String ("there"));      // no times: the shared copy wins
+            expect (merge3 ({ mk ("x", 1, "x") }, {}, {}).empty());
+            expect (sameNotes (out, merge3 (out, out, out)));
+        }
+    }
+};
+
+static LiveTests liveTests;
+
+/** Follow a live link from the command line, as the plugin would. See the comment at the top. */
+static int followLive (const String& link, const juce::File& out)
+{
+    String origin, key;
+    live::Keys keys;
+    if (! live::parseLink (link, origin, key) || ! live::deriveKeys (key, keys))
+    {
+        std::cerr << "not a live link" << std::endl;
+        return 2;
+    }
+    std::mutex m;
+    std::condition_variable cv;
+    std::vector<live::Update> updates;
+    live::Client client (origin, keys, 0, {}, [&] (live::Update u) {
+        const std::lock_guard<std::mutex> g (m);
+        updates.push_back (std::move (u));
+        cv.notify_all();
+    });
+    client.pollMs = 300;
+
+    NotesFile local;
+    // Waits for a synced round, applying it the way the processor does.
+    auto waitSynced = [&]() -> bool {
+        std::unique_lock<std::mutex> lk (m);
+        for (;;)
+        {
+            if (! cv.wait_for (lk, std::chrono::seconds (15), [&] { return ! updates.empty(); }))
+                return false;
+            auto u = std::move (updates.front());
+            updates.erase (updates.begin());
+            std::cout << "  live: " << (u.status == live::Status::synced ? "synced" : u.message.toStdString()) << std::endl;
+            if (u.status == live::Status::ended)
+                return false;
+            if (u.status != live::Status::synced)
+                continue;
+            if (u.merged)
+            {
+                auto merged = *u.merged;
+                merged.notes = merge3 (u.usedLocal->notes, local.notes, u.merged->notes);
+                local = merged;
+            }
+            return true;
+        }
+    };
+
+    client.setLocal (local);
+    if (! waitSynced() || local.notes.empty())
+    {
+        std::cerr << "couldn't join, or the link has no notes" << std::endl;
+        return 3;
+    }
+    std::cout << "  joined: " << local.notes.size() << " notes for " << local.sessionName << std::endl;
+
+    local.notes[0].resolved = true;
+    local.notes[0].updatedAt = juce::Time::currentTimeMillis();
+    Note added = mk ("plugin-note", 30, "added in the plugin", false, juce::Time::currentTimeMillis());
+    local.notes.push_back (added);
+    client.setLocal (local);
+    if (! waitSynced())
+        return 4;
+    // One more round, so the next check sees a settled copy.
+    client.setLocal (local);
+    if (! waitSynced())
+        return 4;
+    out.replaceWithText (toJson (local));
+    std::cout << "  wrote " << out.getFullPathName() << std::endl;
+    return 0;
+}
+
 int main (int argc, char** argv)
 {
+    if (argc == 4 && String (argv[1]) == "--live")
+        return followLive (String (juce::CharPointer_UTF8 (argv[2])), juce::File (juce::CharPointer_UTF8 (argv[3])));
+
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure (false);
     runner.runAllTests();

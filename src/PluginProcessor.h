@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "NotesModel.h"
+#include "LiveLink.h"
 
 /**
  * Stem Notes Inbox. Passes audio straight through untouched; its only job is to read where the
@@ -10,10 +11,12 @@
  * The notes, the song start offset and "hide done" are saved inside the DAW project.
  */
 class InboxProcessor : public juce::AudioProcessor,
-                       public juce::ChangeBroadcaster
+                       public juce::ChangeBroadcaster,
+                       private juce::AsyncUpdater
 {
 public:
     InboxProcessor();
+    ~InboxProcessor() override;
 
     void prepareToPlay (double, int) override {}
     void releaseResources() override {}
@@ -60,10 +63,33 @@ public:
     /** Tell the editor something changed (notes, settings). Also marks the project as changed. */
     void notesChanged();
 
+    // ---- Live link: message thread only. The link is saved in the DAW project. ----
+    /** Follow a live link pasted from notes.jnsy.studio. Returns a message to show, or empty if it isn't one. */
+    juce::String joinLive (const juce::String& pastedText);
+    /** Stop following it here (the link keeps working for everyone else). */
+    void leaveLive();
+    bool isLive() const { return liveClient != nullptr; }
+    stemnotes::live::Status liveStatus = stemnotes::live::Status::connecting;
+    juce::String liveMessage;
+    /** Polling interval, for tests. */
+    void setLivePollMs (int ms);
+
 private:
+    void handleAsyncUpdate() override;
+    void startLiveClient();
+
+    juce::String liveOrigin, liveKey;
+    int liveVersion = 0;
+    std::optional<stemnotes::NotesFile> liveBase;
+    std::unique_ptr<stemnotes::live::Client> liveClient;
+    juce::CriticalSection updatesLock;
+    std::vector<stemnotes::live::Update> updates;
+    int livePollMs = 5000;
+
     std::atomic<double> hostSeconds { 0.0 };
     std::atomic<bool> hostPlaying { false };
     std::atomic<bool> hostKnown { false };
 
+    JUCE_DECLARE_WEAK_REFERENCEABLE (InboxProcessor)
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (InboxProcessor)
 };
